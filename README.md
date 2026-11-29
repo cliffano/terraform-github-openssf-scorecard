@@ -6,30 +6,25 @@
 [![Build Status](https://github.com/cliffano/terraform-github-openssf-scorecard/workflows/CI/badge.svg)](https://github.com/cliffano/terraform-github-openssf-scorecard/actions?query=workflow%3ACI)
 <!-- END:BADGES -->
 
-# Terraform GitHub OpenSSF Score Card
+# Terraform GitHub OpenSSF Scorecard
 
-Terraform GitHub OpenSSF Score Card is a Terraform module for provisioning Github repository settings based on OpenSSF Scorecard.
+Terraform GitHub OpenSSF Score Card is a Terraform module for provisioning Github repository settings based on [OpenSSF Scorecard](https://github.com/ossf/scorecard).
 
 It configures the security settings of an **existing** GitHub repository: a
 branch ruleset, pull request review requirements, required status checks,
 GitHub Actions token and action policies, Dependabot, and (opt-in) secret
 scanning and push protection. Every control is traceable to an
-[OpenSSF Scorecard](https://github.com/ossf/scorecard) check, or is explicitly
+OpenSSF Scorecard check, or is explicitly
 labelled as additional hardening that Scorecard does not score.
 
 The scope is GitHub repository *settings*. Many Scorecard checks evaluate
 repository content (workflow files, `SECURITY.md`, dependencies), history
-(reviews, commits) or releases; no Terraform configuration can satisfy those,
-and this module does not try to. The goal is verifiable configuration, not a
-particular Scorecard score.
-
-Settings were verified against OpenSSF Scorecard `main` (commit `b62c617`,
-2026-11-19) and the `integrations/github` provider v6.13.0.
+(reviews, commits) or releases. The goal of this module is verifiable configuration, not a particular Scorecard score.
 
 ## Installation
 
 ```hcl
-module "scorecard" {
+module "openssf_scorecard" {
   source  = "cliffano/terraform-github-openssf-scorecard"
   version = "0.1.0"
 
@@ -56,7 +51,7 @@ provider "github" {
   owner = "my-org"
 }
 
-module "scorecard" {
+module "openssf_scorecard" {
   source = "cliffano/terraform-github-openssf-scorecard"
 
   repository = "my-repo"

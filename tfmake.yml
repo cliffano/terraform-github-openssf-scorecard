@@ -5,7 +5,7 @@ generator:
   component: tf-module
   inputs:
     project_id: terraform-github-openssf-scorecard
-    project_name: Terraform GitHub OpenSSF Score Card
+    project_name: Terraform GitHub OpenSSF Scorecard
     project_desc: Terraform module for provisioning Github repository settings based on OpenSSF Scorecard
     author_name: Cliffano Subagio
     author_email: blah@cliffano.com
