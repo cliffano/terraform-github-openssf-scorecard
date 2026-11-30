@@ -203,6 +203,97 @@ variable "merge_queue" {
   }
 }
 
+variable "required_code_scanning_tools" {
+  type = list(object({
+    tool                      = string
+    alerts_threshold          = optional(string, "errors")
+    security_alerts_threshold = optional(string, "high_or_higher")
+  }))
+  default     = []
+  description = "Code scanning tools whose results are required before merging (ruleset required_code_scanning rule), e.g. [{ tool = \"CodeQL\" }]. The tool must already be configured on the repository. Empty by default."
+
+  validation {
+    condition     = alltrue([for t in var.required_code_scanning_tools : length(trimspace(t.tool)) > 0])
+    error_message = "Each required_code_scanning_tools entry must have a non-empty tool name."
+  }
+
+  validation {
+    condition     = alltrue([for t in var.required_code_scanning_tools : contains(["none", "errors", "errors_and_warnings", "all"], t.alerts_threshold)])
+    error_message = "alerts_threshold must be one of: none, errors, errors_and_warnings, all."
+  }
+
+  validation {
+    condition     = alltrue([for t in var.required_code_scanning_tools : contains(["none", "critical", "high_or_higher", "medium_or_higher", "all"], t.security_alerts_threshold)])
+    error_message = "security_alerts_threshold must be one of: none, critical, high_or_higher, medium_or_higher, all."
+  }
+
+  validation {
+    condition     = length(distinct([for t in var.required_code_scanning_tools : t.tool])) == length(var.required_code_scanning_tools)
+    error_message = "required_code_scanning_tools tool names must be unique."
+  }
+}
+
+################################################################
+# Push ruleset (Binary-Artifacts prevention)
+
+variable "restricted_file_extensions" {
+  type        = list(string)
+  default     = []
+  description = "File extensions blocked from being pushed, in GitHub's *.ext form (e.g. [\"*.exe\", \"*.dll\", \"*.so\", \"*.jar\", \"*.class\", \"*.pyc\"]). Creates a push ruleset, which GitHub only offers for private and internal repositories. Empty by default."
+
+  validation {
+    condition     = alltrue([for ext in var.restricted_file_extensions : can(regex("^\\*\\.[A-Za-z0-9][A-Za-z0-9._-]*$", ext))])
+    error_message = "Each restricted_file_extensions entry must look like *.exe or *.tar.gz."
+  }
+
+  validation {
+    condition     = length(distinct(var.restricted_file_extensions)) == length(var.restricted_file_extensions)
+    error_message = "restricted_file_extensions entries must be unique."
+  }
+}
+
+variable "push_ruleset_name" {
+  type        = string
+  default     = "openssf-scorecard-push-restrictions"
+  description = "Name of the push ruleset created when restricted_file_extensions is not empty. Must be unique within the repository."
+
+  validation {
+    condition     = length(trimspace(var.push_ruleset_name)) > 0
+    error_message = "push_ruleset_name must not be empty."
+  }
+}
+
+################################################################
+# Webhooks
+
+variable "webhooks" {
+  type = map(object({
+    url          = string
+    events       = list(string)
+    content_type = optional(string, "json")
+    active       = optional(bool, true)
+  }))
+  default     = {}
+  description = "Webhooks to manage, keyed by a stable name. Each needs a matching secret in webhook_secrets. Webhooks not listed here are left untouched."
+
+  validation {
+    condition     = alltrue([for hook in values(var.webhooks) : length(hook.events) > 0])
+    error_message = "Each webhook must subscribe to at least one event."
+  }
+
+  validation {
+    condition     = alltrue([for hook in values(var.webhooks) : contains(["json", "form"], hook.content_type)])
+    error_message = "Webhook content_type must be json or form."
+  }
+}
+
+variable "webhook_secrets" {
+  type        = map(string)
+  default     = {}
+  sensitive   = true
+  description = "Webhook secrets keyed by the same names as webhooks. Pass them from a secret store or TF_VAR_webhook_secrets; they are stored in Terraform state, so use an encrypted backend."
+}
+
 ################################################################
 # Vulnerability management
 

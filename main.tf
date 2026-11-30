@@ -28,6 +28,10 @@ data "github_repository" "this" {
   }
 }
 
+locals {
+  is_public_repository = data.github_repository.this.visibility == "public"
+}
+
 ################################################################
 # Repository ruleset
 #
@@ -132,6 +136,89 @@ resource "github_repository_ruleset" "this" {
         min_entries_to_merge              = merge_queue.value.min_entries_to_merge
         min_entries_to_merge_wait_minutes = merge_queue.value.min_entries_to_merge_wait_minutes
       }
+    }
+
+    # OpenSSF Scorecard: SAST (related; partial)
+    # Blocks merging until the listed code scanning tools have reported on the
+    # pull request. SAST credits merged pull requests that carry completed
+    # check runs from the github-code-scanning app (or SonarCloud), so this
+    # keeps every future PR covered. The tool must already be set up (e.g.
+    # CodeQL default setup), which the provider cannot enable.
+    # https://github.com/ossf/scorecard/blob/main/docs/checks.md#sast
+    dynamic "required_code_scanning" {
+      for_each = length(var.required_code_scanning_tools) > 0 ? [true] : []
+      content {
+        dynamic "required_code_scanning_tool" {
+          for_each = var.required_code_scanning_tools
+          content {
+            tool                      = required_code_scanning_tool.value.tool
+            alerts_threshold          = required_code_scanning_tool.value.alerts_threshold
+            security_alerts_threshold = required_code_scanning_tool.value.security_alerts_threshold
+          }
+        }
+      }
+    }
+  }
+}
+
+################################################################
+# Push ruleset (Binary-Artifacts prevention)
+
+# OpenSSF Scorecard: Binary-Artifacts (related; preventive only)
+# Rejects pushes containing files with the listed extensions, so new
+# executables cannot enter the repository or its forks. Binary-Artifacts scans
+# the current tree, so binaries committed earlier must still be removed.
+# Scorecard's Branch-Protection ignores push rulesets, so this does not affect
+# that check. GitHub only offers push rulesets for private and internal
+# repositories (GitHub Team and above).
+# https://github.com/ossf/scorecard/blob/main/docs/checks.md#binary-artifacts
+resource "github_repository_ruleset" "push" {
+  count = length(var.restricted_file_extensions) > 0 ? 1 : 0
+
+  name        = var.push_ruleset_name
+  repository  = var.repository
+  target      = "push"
+  enforcement = var.ruleset_enforcement
+
+  rules {
+    file_extension_restriction {
+      restricted_file_extensions = var.restricted_file_extensions
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = !local.is_public_repository
+      error_message = "restricted_file_extensions needs a push ruleset, which GitHub only offers for private and internal repositories. Leave restricted_file_extensions empty for public repositories."
+    }
+  }
+}
+
+################################################################
+# Webhooks
+
+# OpenSSF Scorecard: Webhooks (experimental check; direct)
+# Manages only the webhooks declared in var.webhooks, and refuses any without
+# a secret, which is what the Webhooks check evaluates. Webhooks created
+# outside Terraform are not touched or audited.
+# https://github.com/ossf/scorecard/blob/main/docs/checks.md#webhooks
+resource "github_repository_webhook" "this" {
+  for_each = var.webhooks
+
+  repository = var.repository
+  events     = each.value.events
+  active     = each.value.active
+
+  configuration {
+    url          = each.value.url
+    content_type = each.value.content_type
+    secret       = lookup(var.webhook_secrets, each.key, null)
+  }
+
+  lifecycle {
+    precondition {
+      condition     = nonsensitive(length(trimspace(lookup(var.webhook_secrets, each.key, ""))) > 0)
+      error_message = "Webhook \"${each.key}\" has no secret. Add a non-empty entry for it in webhook_secrets."
     }
   }
 }

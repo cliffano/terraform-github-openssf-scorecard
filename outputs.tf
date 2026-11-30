@@ -23,9 +23,22 @@ output "ruleset_node_id" {
   description = "GraphQL node ID of the managed repository ruleset, or null when manage_ruleset is false"
 }
 
+output "push_ruleset_id" {
+  value       = try(github_repository_ruleset.push[0].ruleset_id, null)
+  description = "GitHub ID of the push ruleset that blocks restricted file extensions, or null when restricted_file_extensions is empty"
+}
+
+output "managed_webhooks" {
+  value       = sort(keys(var.webhooks))
+  description = "Names of the webhooks managed by this module"
+}
+
 output "managed_controls" {
   value = {
     ruleset                     = var.manage_ruleset
+    required_code_scanning      = var.manage_ruleset && length(var.required_code_scanning_tools) > 0
+    push_ruleset                = length(var.restricted_file_extensions) > 0
+    webhooks                    = length(var.webhooks) > 0
     vulnerability_alerts        = var.vulnerability_alerts != null
     dependabot_security_updates = var.dependabot_security_updates != null
   }

@@ -72,6 +72,16 @@ run "defaults_protect_default_branch" {
   }
 
   assert {
+    condition     = length(github_repository_ruleset.this[0].rules[0].required_code_scanning) == 0
+    error_message = "Code scanning results should not be required unless configured."
+  }
+
+  assert {
+    condition     = length(github_repository_ruleset.push) == 0 && length(github_repository_webhook.this) == 0
+    error_message = "No push ruleset or webhooks should be created by default."
+  }
+
+  assert {
     condition     = output.default_branch == "main" && output.repository_full_name == "example-owner/example-repo"
     error_message = "Repository outputs should come from the existing repository."
   }
@@ -247,4 +257,135 @@ run "rejects_invalid_repository_name" {
   }
 
   expect_failures = [var.repository]
+}
+
+run "required_code_scanning_is_configurable" {
+  command = plan
+
+  variables {
+    required_code_scanning_tools = [
+      { tool = "CodeQL" },
+      { tool = "Semgrep", alerts_threshold = "all", security_alerts_threshold = "medium_or_higher" },
+    ]
+  }
+
+  assert {
+    condition     = length(github_repository_ruleset.this[0].rules[0].required_code_scanning[0].required_code_scanning_tool) == 2
+    error_message = "Both code scanning tools should be required."
+  }
+
+  assert {
+    condition = alltrue([
+      for tool in github_repository_ruleset.this[0].rules[0].required_code_scanning[0].required_code_scanning_tool :
+      tool.tool == "CodeQL" ? (tool.alerts_threshold == "errors" && tool.security_alerts_threshold == "high_or_higher") : tool.alerts_threshold == "all"
+    ])
+    error_message = "Code scanning thresholds should default to errors / high_or_higher and be overridable."
+  }
+}
+
+run "rejects_invalid_code_scanning_threshold" {
+  command = plan
+
+  variables {
+    required_code_scanning_tools = [{ tool = "CodeQL", security_alerts_threshold = "high" }]
+  }
+
+  expect_failures = [var.required_code_scanning_tools]
+}
+
+run "push_ruleset_blocks_binaries_on_private_repository" {
+  command = plan
+
+  override_data {
+    target = data.github_repository.this
+    values = {
+      visibility = "private"
+      archived   = false
+    }
+  }
+
+  variables {
+    restricted_file_extensions = ["*.exe", "*.jar"]
+  }
+
+  assert {
+    condition     = github_repository_ruleset.push[0].target == "push" && length(github_repository_ruleset.push[0].conditions) == 0
+    error_message = "The push ruleset should target pushes without ref conditions."
+  }
+
+  assert {
+    condition     = github_repository_ruleset.push[0].rules[0].file_extension_restriction[0].restricted_file_extensions == toset(["*.exe", "*.jar"])
+    error_message = "Restricted extensions should be passed through."
+  }
+
+  assert {
+    condition     = length(github_repository_ruleset.push[0].bypass_actors) == 0
+    error_message = "The push ruleset should have no bypass actors."
+  }
+}
+
+run "push_ruleset_rejected_on_public_repository" {
+  command = plan
+
+  variables {
+    restricted_file_extensions = ["*.exe"]
+  }
+
+  expect_failures = [github_repository_ruleset.push]
+}
+
+run "rejects_invalid_file_extension" {
+  command = plan
+
+  variables {
+    restricted_file_extensions = [".exe"]
+  }
+
+  expect_failures = [var.restricted_file_extensions]
+}
+
+run "webhook_with_secret" {
+  command = plan
+
+  variables {
+    webhooks = {
+      ci = {
+        url    = "https://ci.example.com/hook"
+        events = ["push"]
+      }
+    }
+    webhook_secrets = {
+      ci = "example-secret"
+    }
+  }
+
+  assert {
+    condition     = nonsensitive(github_repository_webhook.this["ci"].configuration[0].secret) == "example-secret"
+    error_message = "The webhook secret should be configured."
+  }
+
+  assert {
+    condition     = github_repository_webhook.this["ci"].configuration[0].content_type == "json"
+    error_message = "content_type should default to json."
+  }
+
+  assert {
+    condition     = output.managed_webhooks == tolist(["ci"])
+    error_message = "Managed webhook names should be output."
+  }
+}
+
+run "webhook_without_secret_is_rejected" {
+  command = plan
+
+  variables {
+    webhooks = {
+      ci = {
+        url    = "https://ci.example.com/hook"
+        events = ["push"]
+      }
+    }
+  }
+
+  expect_failures = [github_repository_webhook.this]
 }
