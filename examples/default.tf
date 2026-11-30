@@ -1,7 +1,8 @@
 # Minimal configuration: module defaults only.
 # Protects the default branch with an active ruleset (no force push, no
-# deletion, one approving review), sets a read-only default GITHUB_TOKEN,
-# and enables Dependabot alerts and security updates.
+# deletion, one approving review, stale review dismissal, last-push approval,
+# code owner review once a CODEOWNERS file exists) and enables Dependabot
+# alerts and security updates.
 module "minimal" {
   source = "../"
 

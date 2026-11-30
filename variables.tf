@@ -127,7 +127,7 @@ variable "require_pull_request" {
 variable "required_approving_review_count" {
   type        = number
   default     = 1
-  description = "Number of approving reviews required before merging. Scorecard awards Tier 2 for at least 1 and Tier 4 for at least 2."
+  description = "Number of approving reviews required before merging. Scorecard awards Tier 2 for at least 1 and Tier 4 for at least 2. Defaults to 1 so repositories with a single maintainer can still merge; set 2 for the highest Branch-Protection score."
 
   validation {
     condition     = var.required_approving_review_count >= 0 && var.required_approving_review_count <= 10 && floor(var.required_approving_review_count) == var.required_approving_review_count
@@ -143,8 +143,8 @@ variable "dismiss_stale_reviews_on_push" {
 
 variable "require_code_owner_review" {
   type        = bool
-  default     = false
-  description = "Require approval from code owners for files they own. Only meaningful (and only credited by Scorecard) when the repository contains a CODEOWNERS file."
+  default     = true
+  description = "Require approval from code owners for files they own (Branch-Protection Tier 4). Has no effect on merging, and is not credited by Scorecard, until the repository contains a CODEOWNERS file."
 }
 
 variable "require_last_push_approval" {
@@ -153,31 +153,13 @@ variable "require_last_push_approval" {
   description = "Require the most recent reviewable push to be approved by someone other than its author."
 }
 
-variable "require_review_thread_resolution" {
-  type        = bool
-  default     = true
-  description = "Require all review conversations to be resolved before merging. Not evaluated by Scorecard."
-}
-
-variable "allowed_merge_methods" {
-  type        = list(string)
-  default     = null
-  nullable    = true
-  description = "Merge methods allowed for pull requests into protected branches (merge, squash, rebase). Null leaves GitHub's default (all methods allowed by the repository)."
-
-  validation {
-    condition     = var.allowed_merge_methods == null || (length(coalesce(var.allowed_merge_methods, [])) > 0 && alltrue([for method in coalesce(var.allowed_merge_methods, []) : contains(["merge", "squash", "rebase"], method)]))
-    error_message = "allowed_merge_methods must be null or a non-empty list containing only: merge, squash, rebase."
-  }
-}
-
 variable "required_status_checks" {
   type = list(object({
     context        = string
     integration_id = optional(number)
   }))
   default     = []
-  description = "Status checks that must pass before merging. Use the exact check names your CI reports. Empty by default so the module never requires a check that does not exist."
+  description = "Status checks that must pass before merging (Branch-Protection Tier 3 needs at least one). Use the exact check names your CI reports. Empty by default so the module never requires a check that does not exist."
 
   validation {
     condition     = alltrue([for check in var.required_status_checks : length(trimspace(check.context)) > 0])
@@ -221,83 +203,6 @@ variable "merge_queue" {
   }
 }
 
-variable "require_signed_commits" {
-  type        = bool
-  default     = false
-  description = "Require verified signatures on commits pushed to protected branches. Security hardening only: Scorecard has no signed-commit check (Signed-Releases is about release assets)."
-}
-
-variable "require_linear_history" {
-  type        = bool
-  default     = false
-  description = "Prevent merge commits on protected branches. Security hardening only; not scored by Scorecard."
-}
-
-################################################################
-# GitHub Actions (Token-Permissions related hardening)
-
-variable "manage_workflow_permissions" {
-  type        = bool
-  default     = true
-  description = "Whether to manage the repository's default GITHUB_TOKEN permissions and the Actions pull request approval setting."
-}
-
-variable "default_workflow_permissions" {
-  type        = string
-  default     = "read"
-  description = "Default GITHUB_TOKEN permissions for workflows that do not declare a permissions block: read or write."
-
-  validation {
-    condition     = contains(["read", "write"], var.default_workflow_permissions)
-    error_message = "default_workflow_permissions must be one of: read, write."
-  }
-}
-
-variable "actions_can_approve_pull_request_reviews" {
-  type        = bool
-  default     = false
-  description = "Allow GitHub Actions to create and approve pull requests (GitHub exposes both behaviours as one setting)."
-}
-
-variable "manage_actions_permissions" {
-  type        = bool
-  default     = true
-  description = "Whether to manage which GitHub Actions may run in the repository."
-}
-
-variable "actions_enabled" {
-  type        = bool
-  default     = true
-  description = "Whether GitHub Actions is enabled for the repository."
-}
-
-variable "actions_allowed_actions" {
-  type        = string
-  default     = "all"
-  description = "Actions allowed to run: all, local_only or selected. Defaults to all to avoid breaking existing workflows; selected is recommended once workflows are inventoried."
-
-  validation {
-    condition     = contains(["all", "local_only", "selected"], var.actions_allowed_actions)
-    error_message = "actions_allowed_actions must be one of: all, local_only, selected."
-  }
-}
-
-variable "actions_allowed_actions_config" {
-  type = object({
-    github_owned_allowed = optional(bool, true)
-    verified_allowed     = optional(bool, false)
-    patterns_allowed     = optional(set(string), [])
-  })
-  default     = {}
-  description = "Allow-list used when actions_allowed_actions is selected."
-}
-
-variable "actions_sha_pinning_required" {
-  type        = bool
-  default     = false
-  description = "Require actions and reusable workflows to be referenced by full commit SHA. Enforces at run time what Scorecard's Pinned-Dependencies check inspects in workflow files; existing tag-pinned workflows will fail until updated."
-}
-
 ################################################################
 # Vulnerability management
 
@@ -305,69 +210,12 @@ variable "vulnerability_alerts" {
   type        = bool
   default     = true
   nullable    = true
-  description = "Dependabot alerts state. true enables, false disables, null leaves the setting unmanaged."
+  description = "Dependabot alerts state, a prerequisite for Dependabot security updates. true enables, false disables, null leaves the setting unmanaged."
 }
 
 variable "dependabot_security_updates" {
   type        = bool
   default     = true
   nullable    = true
-  description = "Dependabot security updates state. Requires Dependabot alerts. true enables, false disables, null leaves the setting unmanaged."
-}
-
-################################################################
-# Repository object settings (opt-in, requires import)
-
-variable "manage_repository_settings" {
-  type        = bool
-  default     = false
-  description = "Manage settings that only the github_repository resource can change (secret scanning, push protection, forking, branch auto-deletion). Requires importing the existing repository into module.<name>.github_repository.this[0]; see README."
-}
-
-variable "advanced_security" {
-  type        = bool
-  default     = null
-  nullable    = true
-  description = "GitHub Advanced Security state for private/internal repositories. Must be null for public repositories. Null leaves it unmanaged."
-}
-
-variable "secret_scanning" {
-  type        = bool
-  default     = true
-  nullable    = true
-  description = "Secret scanning state (only applied when manage_repository_settings is true). Null leaves it unmanaged."
-}
-
-variable "secret_scanning_push_protection" {
-  type        = bool
-  default     = true
-  nullable    = true
-  description = "Secret scanning push protection state (only applied when manage_repository_settings is true). Null leaves it unmanaged."
-}
-
-variable "security_features_licensed" {
-  type        = bool
-  default     = false
-  description = "Set to true when the owner has licensing (e.g. GitHub Secret Protection / split licensing) that allows secret scanning on non-public repositories without setting advanced_security."
-}
-
-variable "delete_branch_on_merge" {
-  type        = bool
-  default     = true
-  nullable    = true
-  description = "Automatically delete head branches after pull requests are merged (only applied when manage_repository_settings is true). Null keeps the current value."
-}
-
-variable "allow_forking" {
-  type        = bool
-  default     = null
-  nullable    = true
-  description = "Allow forking of private/internal organization repositories (only applied when manage_repository_settings is true). Cannot be false for public repositories. Null keeps the current value."
-}
-
-variable "web_commit_signoff_required" {
-  type        = bool
-  default     = null
-  nullable    = true
-  description = "Require sign-off on web-based commits (only applied when manage_repository_settings is true). Null keeps the current value."
+  description = "Dependabot security updates state (helps Vulnerabilities and Dependency-Update-Tool). Requires Dependabot alerts. true enables, false disables, null leaves the setting unmanaged."
 }

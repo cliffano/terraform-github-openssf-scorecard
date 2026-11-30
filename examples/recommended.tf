@@ -1,5 +1,5 @@
-# Recommended security baseline for a repository with several maintainers,
-# a CODEOWNERS file and CI that reports a "test" check.
+# Highest Branch-Protection tier this module can reach, for a repository with
+# several maintainers, a CODEOWNERS file and CI that reports a "test" check.
 module "recommended" {
   source = "../"
 
@@ -10,12 +10,4 @@ module "recommended" {
   required_status_checks = [
     { context = "test" },
   ]
-
-  actions_allowed_actions = "selected"
-  actions_allowed_actions_config = {
-    github_owned_allowed = true
-    verified_allowed     = false
-    patterns_allowed     = ["ossf/scorecard-action@*"]
-  }
-  actions_sha_pinning_required = true
 }

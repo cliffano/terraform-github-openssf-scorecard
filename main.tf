@@ -28,25 +28,6 @@ data "github_repository" "this" {
   }
 }
 
-locals {
-  is_public_repository = data.github_repository.this.visibility == "public"
-
-  secret_scanning_requested = (
-    coalesce(var.secret_scanning, false) || coalesce(var.secret_scanning_push_protection, false)
-  )
-
-  security_and_analysis = {
-    advanced_security               = var.advanced_security
-    secret_scanning                 = var.secret_scanning
-    secret_scanning_push_protection = var.secret_scanning_push_protection
-  }
-
-  managed_security_and_analysis = {
-    for setting, enabled in local.security_and_analysis : setting => enabled == true ? "enabled" : "disabled"
-    if enabled != null
-  }
-}
-
 ################################################################
 # Repository ruleset
 #
@@ -96,15 +77,6 @@ resource "github_repository_ruleset" "this" {
     # https://github.com/ossf/scorecard/blob/main/docs/checks.md#branch-protection
     non_fast_forward = var.prevent_force_push
 
-    # Security hardening: Not directly scored by OpenSSF Scorecard.
-    # Rejects commits without a verified signature. Unrelated to the
-    # Signed-Releases check, which inspects release assets.
-    required_signatures = var.require_signed_commits
-
-    # Security hardening: Not directly scored by OpenSSF Scorecard.
-    # Rejects merge commits so history stays linear and easier to audit.
-    required_linear_history = var.require_linear_history
-
     # OpenSSF Scorecard: Branch-Protection, Tiers 2, 4 and 5; supports Code-Review
     # Forces changes through reviewed pull requests. Code-Review itself scores
     # the review history of recent commits, which configuration cannot create.
@@ -121,9 +93,6 @@ resource "github_repository_ruleset" "this" {
         require_code_owner_review = var.require_code_owner_review
         # Tier 2 (probe requiresLastPushApproval).
         require_last_push_approval = var.require_last_push_approval
-        # Security hardening: not evaluated by Scorecard.
-        required_review_thread_resolution = var.require_review_thread_resolution
-        allowed_merge_methods             = var.allowed_merge_methods
       }
     }
 
@@ -168,55 +137,12 @@ resource "github_repository_ruleset" "this" {
 }
 
 ################################################################
-# GitHub Actions
-
-# OpenSSF Scorecard: Token-Permissions (related; not read by Scorecard)
-# Makes GITHUB_TOKEN read-only for workflows that do not declare permissions.
-# Scorecard scores the permissions declared in workflow YAML and documents that
-# it cannot detect this repository setting; explicit workflow permissions still
-# take precedence over this default.
-# https://github.com/ossf/scorecard/blob/main/docs/checks.md#token-permissions
-resource "github_workflow_repository_permissions" "this" {
-  count = var.manage_workflow_permissions ? 1 : 0
-
-  repository                   = var.repository
-  default_workflow_permissions = var.default_workflow_permissions
-
-  # Security hardening: Not directly scored by OpenSSF Scorecard.
-  # Stops workflows from creating or approving pull requests, which would let
-  # automation satisfy required reviews on its own changes.
-  can_approve_pull_request_reviews = var.actions_can_approve_pull_request_reviews
-}
-
-# Security hardening: Not directly scored by OpenSSF Scorecard.
-# Restricts which actions may run, and optionally enforces SHA pinning at run
-# time (the property Scorecard's Pinned-Dependencies check inspects in files).
-# https://github.com/ossf/scorecard/blob/main/docs/checks.md#pinned-dependencies
-resource "github_actions_repository_permissions" "this" {
-  count = var.manage_actions_permissions ? 1 : 0
-
-  repository           = var.repository
-  enabled              = var.actions_enabled
-  allowed_actions      = var.actions_enabled ? var.actions_allowed_actions : null
-  sha_pinning_required = var.actions_enabled ? var.actions_sha_pinning_required : null
-
-  dynamic "allowed_actions_config" {
-    for_each = var.actions_enabled && var.actions_allowed_actions == "selected" ? [var.actions_allowed_actions_config] : []
-    content {
-      github_owned_allowed = allowed_actions_config.value.github_owned_allowed
-      verified_allowed     = allowed_actions_config.value.verified_allowed
-      patterns_allowed     = allowed_actions_config.value.patterns_allowed
-    }
-  }
-}
-
-################################################################
 # Vulnerability management
 
-# Security hardening: Not directly scored by OpenSSF Scorecard.
-# Dependabot alerts report known-vulnerable dependencies. The Vulnerabilities
-# check queries OSV for open vulnerabilities in repository content; enabling
-# alerts helps find them but does not change that result by itself.
+# OpenSSF Scorecard: Vulnerabilities, Dependency-Update-Tool (prerequisite)
+# Dependabot alerts are required for Dependabot security updates below. The
+# Vulnerabilities check queries OSV for open vulnerabilities in repository
+# content, so alerts surface what has to be fixed to raise that score.
 # https://github.com/ossf/scorecard/blob/main/docs/checks.md#vulnerabilities
 resource "github_repository_vulnerability_alerts" "this" {
   count = var.vulnerability_alerts == null ? 0 : 1
@@ -225,10 +151,11 @@ resource "github_repository_vulnerability_alerts" "this" {
   enabled    = var.vulnerability_alerts
 }
 
-# Security hardening: Not directly scored by OpenSSF Scorecard.
+# OpenSSF Scorecard: Vulnerabilities, Dependency-Update-Tool (partial)
 # Dependabot security updates open pull requests that fix vulnerable
-# dependencies. Dependency-Update-Tool looks for a Dependabot or Renovate
-# configuration file, which this setting does not create.
+# dependencies. Merging them lowers the Vulnerabilities finding count, and
+# Dependency-Update-Tool credits recent commits authored by Dependabot when no
+# Dependabot or Renovate configuration file is present.
 # https://github.com/ossf/scorecard/blob/main/docs/checks.md#dependency-update-tool
 # https://github.com/ossf/scorecard/blob/main/docs/checks.md#vulnerabilities
 resource "github_repository_dependabot_security_updates" "this" {
@@ -243,124 +170,6 @@ resource "github_repository_dependabot_security_updates" "this" {
     precondition {
       condition     = !(coalesce(var.dependabot_security_updates, false) && var.vulnerability_alerts == false)
       error_message = "dependabot_security_updates = true requires Dependabot alerts; set vulnerability_alerts to true (or null if alerts are managed elsewhere)."
-    }
-  }
-}
-
-################################################################
-# Repository object settings (opt-in)
-#
-# github_repository manages the whole repository object, so it is opt-in,
-# must be imported, and is guarded against deletion. Every attribute the
-# module does not own is ignored so an import never rewrites the repository's
-# description, features, merge options or visibility.
-#
-# Trivy suppressions (both are false positives for this design):
-# - GIT-0001: visibility is deliberately not managed; Scorecard mostly targets
-#   public open source repositories and changing visibility is not hardening.
-# - GIT-0003: Dependabot alerts are managed by the dedicated
-#   github_repository_vulnerability_alerts resource, because the
-#   vulnerability_alerts argument here is deprecated by the provider.
-#trivy:ignore:AVD-GIT-0001
-#trivy:ignore:AVD-GIT-0003
-resource "github_repository" "this" {
-  count = var.manage_repository_settings ? 1 : 0
-
-  name = var.repository
-
-  # Defence in depth: if the resource is ever destroyed, archive instead of delete.
-  archive_on_destroy = true
-
-  # Security hardening: Not directly scored by OpenSSF Scorecard.
-  # Removes merged head branches, which are not covered by protection rules.
-  delete_branch_on_merge = var.delete_branch_on_merge != null ? var.delete_branch_on_merge : data.github_repository.this.delete_branch_on_merge
-
-  # Security hardening: Not directly scored by OpenSSF Scorecard.
-  # Controls whether private/internal organization code can be forked.
-  allow_forking = var.allow_forking
-
-  # Security hardening: Not directly scored by OpenSSF Scorecard.
-  # Requires contributors to sign off on commits made in the web UI.
-  web_commit_signoff_required = var.web_commit_signoff_required
-
-  # Security hardening: Not directly scored by OpenSSF Scorecard.
-  # Secret scanning detects committed credentials; push protection blocks
-  # pushes containing them. No current Scorecard check evaluates either.
-  dynamic "security_and_analysis" {
-    for_each = length(local.managed_security_and_analysis) > 0 ? [local.managed_security_and_analysis] : []
-    content {
-      dynamic "advanced_security" {
-        for_each = contains(keys(security_and_analysis.value), "advanced_security") ? [security_and_analysis.value.advanced_security] : []
-        content {
-          status = advanced_security.value
-        }
-      }
-      dynamic "secret_scanning" {
-        for_each = contains(keys(security_and_analysis.value), "secret_scanning") ? [security_and_analysis.value.secret_scanning] : []
-        content {
-          status = secret_scanning.value
-        }
-      }
-      dynamic "secret_scanning_push_protection" {
-        for_each = contains(keys(security_and_analysis.value), "secret_scanning_push_protection") ? [security_and_analysis.value.secret_scanning_push_protection] : []
-        content {
-          status = secret_scanning_push_protection.value
-        }
-      }
-    }
-  }
-
-  lifecycle {
-    prevent_destroy = true
-
-    ignore_changes = [
-      allow_auto_merge,
-      allow_merge_commit,
-      allow_rebase_merge,
-      allow_squash_merge,
-      allow_update_branch,
-      archived,
-      auto_init,
-      default_branch,
-      description,
-      fork,
-      gitignore_template,
-      has_discussions,
-      has_downloads,
-      has_issues,
-      has_projects,
-      has_wiki,
-      homepage_url,
-      ignore_vulnerability_alerts_during_read,
-      is_template,
-      license_template,
-      merge_commit_message,
-      merge_commit_title,
-      pages,
-      private,
-      source_owner,
-      source_repo,
-      squash_merge_commit_message,
-      squash_merge_commit_title,
-      template,
-      topics,
-      visibility,
-      vulnerability_alerts,
-    ]
-
-    precondition {
-      condition     = !(local.is_public_repository && var.advanced_security != null)
-      error_message = "advanced_security must be null for public repositories; GitHub always enables it for them and the API rejects the setting."
-    }
-
-    precondition {
-      condition     = !(local.is_public_repository && var.allow_forking == false)
-      error_message = "allow_forking cannot be false for public repositories."
-    }
-
-    precondition {
-      condition     = local.is_public_repository || !local.secret_scanning_requested || var.advanced_security == true || var.security_features_licensed
-      error_message = "Secret scanning on a non-public repository requires GitHub Advanced Security or Secret Protection licensing. Set advanced_security = true, set security_features_licensed = true, or set secret_scanning and secret_scanning_push_protection to false/null."
     }
   }
 }

@@ -5,7 +5,7 @@ output "repository_full_name" {
 
 output "repository_visibility" {
   value       = data.github_repository.this.visibility
-  description = "Visibility of the configured repository, used to evaluate plan and licensing prerequisites"
+  description = "Visibility of the configured repository, used to evaluate plan prerequisites"
 }
 
 output "default_branch" {
@@ -26,11 +26,8 @@ output "ruleset_node_id" {
 output "managed_controls" {
   value = {
     ruleset                     = var.manage_ruleset
-    workflow_permissions        = var.manage_workflow_permissions
-    actions_permissions         = var.manage_actions_permissions
     vulnerability_alerts        = var.vulnerability_alerts != null
     dependabot_security_updates = var.dependabot_security_updates != null
-    repository_settings         = var.manage_repository_settings
   }
   description = "Which groups of settings this module instance manages"
 }
